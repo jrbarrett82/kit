@@ -1,0 +1,166 @@
+// node tests/everyday.test.mjs
+import assert from 'node:assert/strict';
+import { evaluate, evaluateLines, formatNumber } from '../web/tools/lib/mathexpr.js';
+import { convert, convertAll, fmtUnit, CATEGORIES } from '../web/tools/lib/units.js';
+import { slugify, toNato, fromNato, toRoman, fromRoman, toBinary, fromBinary, codePoints, toEscapes, fromEscapes } from '../web/tools/lib/textconv.js';
+
+// ---- maths
+const ev = (s, o) => evaluate(s, o);
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)), `${msg}: ${a} != ${b}`);
+assert.equal(ev('1 + 2 * 3'), 7);
+assert.equal(ev('(1 + 2) * 3'), 9);
+assert.equal(ev('-2^2'), -4);
+assert.equal(ev('2^3^2'), 512);
+assert.equal(ev('2^-1'), 0.5);
+assert.equal(ev('5!'), 120);
+assert.equal(ev('3!!'), 720);
+assert.equal(ev('10 % 3'), 1);
+assert.equal(ev('10 mod 4'), 2);
+assert.equal(ev('200 * 15%'), 30);
+assert.equal(ev('200 + 15%'), 230);
+assert.equal(ev('200 - 10%'), 180);
+assert.equal(ev('50%'), 0.5);
+assert.equal(ev('1,234,567 + 1'), 1234568);
+assert.equal(ev('1_000 * 2'), 2000);
+assert.equal(ev('max(1,234)'), 234, 'comma separates arguments inside a call');
+assert.equal(ev('max(1,234,567)'), 567);
+assert.equal(ev('min(3, 1, 2)'), 1);
+assert.equal(ev('0xff + 0b101'), 260);
+assert.equal(ev('1.5e3'), 1500);
+assert.equal(ev('.5 * 4'), 2);
+assert.equal(ev('sqrt(16) + cbrt(27) + abs(-1)'), 8);
+assert.equal(ev('log(1000)'), 3);
+assert.equal(ev('ln(e)'), 1);
+assert.equal(ev('log2(8)'), 3);
+near(ev('sin(90)', { deg: true }), 1, 'sin deg');
+near(ev('sin(pi/2)'), 1, 'sin rad');
+near(ev('atan(1)', { deg: true }), 45, 'atan deg');
+assert.equal(ev('round(3.14159, 2)'), 3.14);
+assert.equal(ev('floor(-1.5) + ceil(1.2)'), 0);
+assert.equal(ev('2 × 3 ÷ 4 − 1'), 0.5);
+assert.equal(ev('x * 2', { vars: { x: 21 } }), 42);
+for (const [src, re] of [['1 +', /ends too early/], ['foo', /Unknown name "foo"/], ['2 3', /Unexpected "3" \(at 3\)/], ['sqrt', /needs brackets/],
+  ['(1', /Expected "\)"/], ['nope(1)', /Unknown function/], ['2.5!', /whole number/], ['1 $ 2', /Unexpected "\$" \(at 3\)/], ['', /Empty/]]) {
+  assert.throws(() => ev(src), re, src);
+}
+const lines = evaluateLines('x = 5\nx * 2\nans + 1\n\n# comment\npi = 3\ny = ans * 2 // trailing\nbad +');
+assert.deepEqual(lines.map(l => l.value ?? l.error ?? null), [5, 10, 11, null, null, '"pi" is a built-in name', 22, 'Unknown name "bad" (at 1)']);
+assert.equal(lines[6].name, 'y');
+assert.equal(formatNumber(0.1 + 0.2), '0.3');
+assert.equal(formatNumber(1234567.891, { group: true }), '1,234,567.891');
+assert.equal(formatNumber(1 / 3), '0.333333333333');
+assert.equal(formatNumber(1e20), '1e+20');
+assert.equal(formatNumber(Infinity), '∞');
+assert.equal(formatNumber(NaN), 'not a number');
+
+// ---- units
+const cv = (c, f, t, v) => convert(c, f, t, v);
+near(cv('temperature', 'c', 'f', 100), 212, 'C->F');
+near(cv('temperature', 'f', 'c', -40), -40, 'F->C');
+near(cv('temperature', 'c', 'k', 0), 273.15, 'C->K');
+near(cv('temperature', 'k', 'r', 0), 0, 'K->R zero');
+near(cv('temperature', 'f', 'r', 32), 491.67, 'F->R');
+near(cv('length', 'mi', 'km', 1), 1.609344, 'mi->km');
+near(cv('length', 'nmi', 'm', 1), 1852, 'nmi');
+near(cv('length', 'ft', 'in', 1), 12, 'ft->in');
+near(cv('mass', 'lb', 'kg', 1), 0.45359237, 'lb');
+near(cv('mass', 'st', 'lb', 1), 14, 'stone');
+near(cv('volume', 'gal', 'l', 1), 3.785411784, 'US gal');
+near(cv('volume', 'ukgal', 'l', 1), 4.54609, 'imp gal');
+near(cv('volume', 'cup', 'floz', 1), 8, 'cup = 8 fl oz');
+near(cv('area', 'ac', 'ft2', 1), 43560, 'acre');
+near(cv('speed', 'kn', 'kmh', 1), 1.852, 'knot');
+near(cv('speed', 'mph', 'kmh', 60), 96.56064, 'mph');
+near(cv('time', 'd', 'h', 1), 24, 'day');
+near(cv('data', 'GiB', 'MiB', 1), 1024, 'GiB->MiB');
+near(cv('data', 'GB', 'MB', 1), 1000, 'GB->MB');
+near(cv('data', 'GiB', 'GB', 1), 1.073741824, 'GiB->GB');
+near(cv('data', 'B', 'bit', 1), 8, 'byte->bit');
+near(cv('data', 'TB', 'TiB', 1), 0.9094947017729282, 'TB->TiB');
+near(cv('rate', 'Gbps', 'MBps', 1), 125, 'Gbit/s -> MB/s');
+near(cv('rate', 'MiBps', 'Mbps', 1), 8.388608, 'MiB/s -> Mbit/s');
+near(cv('pressure', 'bar', 'psi', 1), 14.503773773, 'bar->psi');
+near(cv('pressure', 'atm', 'kpa', 1), 101.325, 'atm');
+near(cv('pressure', 'inhg', 'mbar', 29.92), 1013.2075888, 'inHg');
+near(cv('energy', 'kwh', 'j', 1), 3.6e6, 'kWh');
+near(cv('energy', 'kcal', 'kj', 1), 4.184, 'kcal');
+near(cv('energy', 'btu', 'j', 1), 1055.05585262, 'BTU');
+// round trip every unit
+for (const c of CATEGORIES) for (const u of c.units) {
+  const all = convertAll(c.id, u.id, 37.5);
+  for (const { unit, value } of all) near(convert(c.id, unit.id, u.id, value), 37.5, `${c.id} ${unit.id}->${u.id}`);
+}
+assert.equal(fmtUnit(cv('length', 'm', 'cm', 0.3)), '30');
+assert.equal(fmtUnit(0.1 + 0.2), '0.3');
+assert.equal(fmtUnit(1e-9), '1e-9');
+assert.equal(fmtUnit(0), '0');
+
+// ---- text
+assert.equal(slugify('Héllo, Wörld! Straße & Co.'), 'hello-world-strasse-and-co');
+assert.equal(slugify('  Ærøskøbing  Ŋ ', { sep: '_' }), 'aeroskobing_ng');
+assert.equal(slugify('Keep CASE', { lower: false }), 'Keep-CASE');
+assert.equal(slugify('one two three four', { max: 12 }), 'one-two');
+assert.equal(slugify('日本語'), '');
+assert.equal(toNato('ab 1'), 'Alfa Bravo / One');
+assert.equal(fromNato('Alfa Bravo / One'), 'AB 1');
+assert.equal(fromNato('alpha xray niner foo'), 'AX9[foo]');
+assert.equal(toRoman(1994), 'MCMXCIV');
+assert.equal(toRoman(3999), 'MMMCMXCIX');
+assert.equal(fromRoman('mcmxciv'), 1994);
+assert.throws(() => fromRoman('IIII'), /written IV/);
+assert.throws(() => fromRoman('IC'), /written XCIX/);
+assert.throws(() => fromRoman('ABC'), /Only the letters/);
+assert.throws(() => toRoman(4000), /1 to 3999/);
+assert.throws(() => toRoman(0), /1 to 3999/);
+assert.equal(toBinary('Hi'), '01001000 01101001');
+assert.equal(toBinary('é'), '11000011 10101001');
+assert.equal(fromBinary('01001000 01101001'), 'Hi');
+assert.equal(fromBinary('0100100001101001'), 'Hi');
+assert.equal(fromBinary('1000001'), 'A', 'short groups are fine');
+assert.throws(() => fromBinary('012'), /only contain/);
+assert.throws(() => fromBinary('11111111'), /valid UTF-8/);
+assert.throws(() => fromBinary('101010101'), /multiple of 8/);
+const cps = codePoints('a😀é́');
+assert.deepEqual(cps.map(c => c.u), ['U+0061', 'U+1F600', 'U+00E9', 'U+0301']);
+assert.equal(cps[1].utf8, 'F0 9F 98 80');
+assert.equal(cps[1].utf16, 'D83D DE00');
+assert.equal(cps[1].kind, 'emoji');
+assert.equal(cps[3].kind, 'combining mark');
+assert.equal(toEscapes('a😀'), 'U+0061 U+1F600');
+assert.equal(toEscapes('a😀', 'js'), '\\u0061\\uD83D\\uDE00');
+assert.equal(toEscapes('a😀', 'es6'), '\\u{61}\\u{1F600}');
+assert.equal(toEscapes('a😀', 'html'), '&#x61;&#x1F600;');
+assert.equal(toEscapes('a😀', 'py'), '\\u0061\\U0001F600');
+assert.equal(toEscapes('a😀', 'css'), '\\61 \\1F600');
+assert.equal(fromEscapes('U+0061 U+1F600'), 'a😀');
+assert.equal(fromEscapes('\\uD83D\\uDE00 and \\u{1F600}'), '😀 and 😀');
+assert.equal(fromEscapes('&#x1F600;&#65;\\x41\\U0001F600'), '😀AA😀');
+assert.equal(fromEscapes('plain text'), 'plain text');
+assert.throws(() => fromEscapes('U+110000'), /beyond/);
+console.log('everyday: all tests passed');
+
+import { fmtDuration, parseDuration } from '../web/tools/lib/units.js';
+assert.equal(fmtDuration(3725), '1 h 2 min 5 s');
+assert.equal(fmtDuration(90061), '1 d 1 h 1 min');
+assert.equal(fmtDuration(0.25), '250 ms');
+assert.equal(fmtDuration(-1), '—');
+assert.equal(parseDuration('1:30:00'), 5400);
+assert.equal(parseDuration('90:30'), 5430);
+assert.equal(parseDuration('1h 30m'), 5400);
+assert.equal(parseDuration('2 days, 4 hours'), 187200);
+assert.equal(parseDuration('45s'), 45);
+assert.equal(parseDuration('90'), 5400);
+assert.ok(Number.isNaN(parseDuration('soon')));
+assert.ok(Number.isNaN(parseDuration('1h banana')));
+console.log('durations: all tests passed');
+
+import { parseQuantity } from '../web/tools/lib/units.js';
+assert.deepEqual(parseQuantity('100 km'), { cat: 'length', unit: 'km', value: 100 });
+assert.deepEqual(parseQuantity('-40°F'), { cat: 'temperature', unit: 'f', value: -40 });
+assert.deepEqual(parseQuantity('2.5 GiB'), { cat: 'data', unit: 'GiB', value: 2.5 });
+assert.deepEqual(parseQuantity('60mph'), { cat: 'speed', unit: 'mph', value: 60 });
+assert.deepEqual(parseQuantity('1 Gbit/s'), { cat: 'rate', unit: 'Gbps', value: 1 });
+assert.deepEqual(parseQuantity('3 pounds'), { cat: 'mass', unit: 'lb', value: 3 });
+assert.equal(parseQuantity('hello'), null);
+assert.equal(parseQuantity('5 widgets'), null);
+console.log('parseQuantity: all tests passed');

@@ -1,0 +1,26 @@
+name: kit
+
+# Kit: personal toolbox (security lookups, network checks, dev/text utilities, PDF and
+# image tools). Runs behind Cloudflare Access, and the app verifies the Access JWT itself. Stateless: favourites live in the browser.
+services:
+  kit:
+    build:
+      context: .
+      args:
+        # 1 downloads BRIA RMBG-1.4 (non-commercial use only) for the background remover.
+        WITH_BG_MODEL: "${WITH_BG_MODEL:-0}"
+    image: kit:local
+    container_name: kit
+    restart: unless-stopped
+    ports:
+      # Loopback only: put a Cloudflare tunnel in front of it.
+      - "127.0.0.1:1983:8000"
+    env_file: .env
+    read_only: true
+    tmpfs:
+      # PDF jobs (uploads, gs/ocr scratch) live here, RAM only, deleted after each response.
+      - /tmp:size=1g,uid=1000,gid=1000
+    deploy:
+      resources:
+        limits:
+          memory: 2g
